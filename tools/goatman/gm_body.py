@@ -13,7 +13,9 @@ def build_body():
     w_c = [.118, .120, .112, .106, .124, .148, .172, .186, .196, .160, .085]
     d_c = [.080, .082, .078, .076, .090, .100, .110, .114, .110, .082, .055]
     z_c = [0, 0, -.005, 0, .01, .015, .02, .02, .015, 0, -.01]
-    ny, K = 70, 44
+    w_c = [a * b for a, b in zip(w_c, [1.12, 1.12, 1.14, 1.18, 1.22, 1.28, 1.34, 1.40, 1.42, 1.38, 1.45])]
+    d_c = [a * b for a, b in zip(d_c, [1.12, 1.12, 1.12, 1.14, 1.18, 1.22, 1.24, 1.24, 1.22, 1.2, 1.4])]
+    ny, K = 78, 48
     ys = np.linspace(.985, 1.51, ny); th = np.linspace(0, 2 * np.pi, K, endpoint=False)
     S = np.zeros((ny, K, 3))
     for i, y in enumerate(ys):
@@ -38,6 +40,20 @@ def build_body():
     wd = ((x - .018) / .052) ** 2 + ((y - 1.12) / .075) ** 2
     wound = np.exp(-wd ** 1.4) * (Nn[:, 2] > .15)
     D -= .055 * wound
+    # claw gashes across the chest, a bite on the right trapezius, a stab in the right flank
+    def gash(p0, p1, wdt, dep):
+        p0 = np.array(p0); p1 = np.array(p1); dv = p1 - p0; L = np.linalg.norm(dv); dv /= L
+        rel = np.stack([x, y], 1) - p0[:2]; al = rel @ dv[:2]; pe = rel[:, 0] * dv[1] - rel[:, 1] * dv[0]
+        m = smooth(-.01, .02, al) * smooth(-.01, .02, L - al) * (Nn[:, 2] > .0)
+        return np.exp(-(pe / wdt) ** 2) * m
+    G = np.zeros(len(P)); GE = np.zeros(len(P))
+    for k, (a0, a1) in enumerate((((-.17, 1.43), (-.03, 1.25)), ((-.18, 1.38), (-.05, 1.19)), ((-.17, 1.33), (-.08, 1.15)))):
+        gg = gash(a0, a1, .0105, 1)
+        G = np.maximum(G, gg); GE = np.maximum(GE, gash(a0, a1, .024, 1))
+    bite = np.exp(-(((x - .15) / .04) ** 2 + ((y - 1.42) / .035) ** 2)) * (Nn[:, 2] > -.2) * (z > -.02)
+    stab = np.exp(-(((x - .105) / .014) ** 2 + ((y - 1.04) / .03) ** 2)) * (Nn[:, 2] > .1)
+    D -= .016 * G + .02 * bite + .018 * stab
+    D += .006 * np.clip(GE - G, 0, 1) * (1 - G)
     nse = fbm(P, 7, 38, 3); D += .003 * (nse - .5)
     P = P + Nn * D[:, None]
     torso.v[:nv] = P
@@ -54,6 +70,12 @@ def build_body():
     col = col * (1 - fl[:, None] * .9) + fl[:, None] * .9 * np.array([.42, .11, .12]) * (.7 + .5 * grime[:, None])
     wc = smooth(.05, .5, wound)[:, None]
     col = col * (1 - wc) + wc * np.array([.22, .03, .04])
+    for gm_, cdk in ((G, [.26, .02, .03]), (bite, [.30, .035, .04]), (stab, [.20, .02, .03])):
+        wm = smooth(.12, .5, gm_)[:, None]; col = col * (1 - wm) + wm * np.array(cdk)
+    swell = np.clip(GE - G, 0, 1)[:, None] * .55; col = col * (1 - swell) + swell * np.array([.52, .16, .16])
+    for xs, y0, ln, w_ in ((-.15, 1.28, .5, .0065), (-.115, 1.27, .55, .0055), (-.09, 1.22, .6, .006), (-.125, 1.19, .35, .005), (.15, 1.40, .6, .007), (.17, 1.37, .35, .0055), (.105, 1.03, .5, .0065), (.12, 1.0, .3, .005)):
+        rn = np.exp(-((x - xs - .02 * np.sin((y - y0) * 14)) / w_) ** 2) * (y < y0) * (y > y0 - ln) * (Nn[:, 2] > -.1)
+        col = col * (1 - .9 * rn[:, None]) + .9 * rn[:, None] * np.array([.30, .03, .04])
     rimw = (np.exp(-wd ** 1.4) > .02) * (np.exp(-wd ** 1.4) < .35)
     col = col * (1 - .6 * rimw[:, None]) + .6 * rimw[:, None] * np.array([.55, .17, .17])
     cc = np.vstack([col, np.tile(col.mean(0), (len(torso.v) - nv, 1))])
@@ -104,7 +126,7 @@ def build_body():
 
     # ------------------------------------------------------------ neck
     npath = catmull([[0, 1.45, 0], [0, 1.55, .025], [0, 1.65, .06], [0, 1.74, .09]], 8)
-    n = len(npath); rr = np.interp(np.linspace(0, 1, n), [0, .5, 1], [.058, .042, .046])
+    n = len(npath); rr = np.interp(np.linspace(0, 1, n), [0, .5, 1], [.085, .060, .060])
     neck = tube(npath, rr, rr * .92, sides=14, mat='skin', cand=['chest', 'neck', 'head'], sigma=.04, cap0=False,
                 ridge=lambda i, t: 1 + .05 * np.sin(t * 3 + i * .3))
     cn = np.array([.46, .41, .34]) * (1 - .35 * fbm(neck.v, 12, 14, 3))[:, None]
@@ -117,23 +139,34 @@ def build_body():
     # ------------------------------------------------------------ arms
     for sx in (-1, 1):
         s = 'LR'[sx > 0]
-        sh = np.array([sx * .20, 1.455, 0.]); shi = np.array([sx * .165, 1.445, -.005]); el = np.array([sx * .26, 1.22, .03]); wr = np.array([sx * .29, .96, .07])
+        sh = np.array([sx * .245, 1.455, 0.]); shi = np.array([sx * .195, 1.445, -.005]); el = np.array([sx * .30, 1.22, .03]); wr = np.array([sx * .32, .96, .08])
         ua = catmull([shi, sh + [sx * .012, -.04, 0], (sh + el) / 2 + [sx * .014, 0, -.005], el], 5)
-        ra = np.interp(np.linspace(0, 1, len(ua)), [0, .25, 1], [.050, .047, .033])
+        ra = np.interp(np.linspace(0, 1, len(ua)), [0, .25, 1], [.072, .068, .046])
         upper = tube(ua, ra, ra * .95, sides=10, mat='skin', cand=['chest', 'shoulder' + s, 'forearm' + s], sigma=.03,
                      ridge=lambda i, t: 1 + .05 * np.sin(t * 2 + i))
         paint(upper, np.array([.42, .37, .31]) * (1 - .4 * fbm(upper.v, 31, 16, 3))[:, None]); parts.append(upper)
         fa = catmull([el, (el + wr) / 2 + [sx * .008, 0, .018], wr], 8)
-        rf = np.interp(np.linspace(0, 1, len(fa)), [0, .3, 1], [.034, .036, .021])
+        rf = np.interp(np.linspace(0, 1, len(fa)), [0, .3, 1], [.050, .052, .028])
         fore = tube(fa, rf, rf * .9, sides=10, mat='skin', cand=['shoulder' + s, 'forearm' + s, 'hand' + s], sigma=.03,
                     ridge=lambda i, t: 1 + .06 * np.sin(t * 2 + i * .5))
         cf = np.array([.40, .35, .29]) * (1 - .45 * fbm(fore.v, 33, 16, 3))[:, None]
         bl = smooth(.58, .72, fbm(fore.v, 34, 10, 2))[:, None]
-        cf = cf * (1 - bl) + bl * np.array([.3, .04, .04]); paint(fore, cf); parts.append(fore)
+        gx = np.exp(-(((fore.v[:, 1] - 1.12) / .05) ** 2 + ((fore.v[:, 0] - sx * .30) / .05) ** 2 * .3)) * (fore.v[:, 2] > .02)
+        cf = cf * (1 - bl) + bl * np.array([.3, .04, .04])
+        cf = cf * (1 - .85 * smooth(.35, .8, gx)[:, None]) + .85 * smooth(.35, .8, gx)[:, None] * np.array([.28, .03, .04])
+        dr = np.exp(-((fore.v[:, 0] - sx * .30 - sx * .01) / .007) ** 2) * (fore.v[:, 1] < 1.12) * (fore.v[:, 1] > .8)
+        cf = cf * (1 - .85 * dr[:, None]) + .85 * dr[:, None] * np.array([.30, .03, .04])
+        paint(fore, cf); parts.append(fore)
+        for i in range(34):                                                        # shaggy fur along the forearm
+            u = rng.random() * .75; a = rng.random() * 2 * np.pi
+            pt = fa[min(int(u * (len(fa) - 1)), len(fa) - 1)]; rr_ = rf[min(int(u * (len(fa) - 1)), len(fa) - 1)]
+            out = norm(np.array([math.cos(a), 0, math.sin(a)])); c0 = pt + out * rr_ * 1.0; L = rv(rng, 1, .07, .15)[0]
+            f = card_strip(catmull([c0, c0 + out * .02 + [0, -L * .5, 0], c0 + out * .03 + [0, -L, 0]], 3), .024, .005, mat='hide', cand=['forearm' + s, 'shoulder' + s], sigma=.04, face=out, ragged=.008, seed=900 + i + 40 * (sx > 0))
+            paint(f, np.tile(np.array([.13, .10, .07]) * (.55 + .9 * rng.random()), (len(f.v), 1))); parts.append(f)
         sp_k = cone_tooth(el + [sx * .012, .0, -.025], el + [sx * .022, .035, -.115], .016, .013, 'bone', bone='forearm' + s)
         paint(sp_k, np.tile(np.array([.72, .66, .52]), (len(sp_k.v), 1))); parts.append(sp_k)
         # hand
-        palm = sphere(wr + [0, -.03, .005], [.034, .05, .016], 10, 8, 'skinDk', bone='hand' + s)
+        palm = sphere(wr + [0, -.03, .005], [.043, .06, .02], 10, 8, 'skinDk', bone='hand' + s)
         paint(palm, np.array([.62, .57, .48]) * (1 - .3 * fbm(palm.v, 5, 20, 2))[:, None]); parts.append(palm)
         for fi, (dx, dz, ln, kc) in enumerate([(-.020, .0, .30, .5), (-.007, .004, .34, .8), (.008, .004, .33, .7), (.021, .0, .28, .3), (sx * .036 * -1, .012, .17, 1.4)]):
             thumb = fi == 4
@@ -141,7 +174,7 @@ def build_body():
             sgn = 1
             pts = [b0, b0 + [dx * .15, -ln * .36, .01 + .015 * kc], b0 + [dx * .25, -ln * .68, .05 * kc], b0 + [dx * .3, -ln * .92, .105 * kc + .02], b0 + [dx * .3, -ln, .13 * kc + .04]]
             pp = catmull(pts, 4)
-            rad = np.interp(np.linspace(0, 1, len(pp)), [0, .3, 1], [.0105, .0075, .0042])
+            rad = np.interp(np.linspace(0, 1, len(pp)), [0, .3, 1], [.0135, .0095, .0052])
             fg = tube(pp, rad, rad * .9, sides=6, mat='boneDk', bone='hand' + s,
                       ridge=lambda i, t: 1 + .2 * np.where((i % 4) == 0, 1, 0))
             paint(fg, np.array([.74, .68, .54]) * (.85 + .25 * rng.random()))
@@ -153,34 +186,39 @@ def build_body():
     # ------------------------------------------------------------ legs
     for sx in (-1, 1):
         s = 'LR'[sx > 0]
-        hip = np.array([sx * .09, 1.02, -.02]); kn = np.array([sx * .12, .66, .07]); hk = np.array([sx * .13, .34, -.055]); fet = np.array([sx * .13, .075, .07])
+        hip = np.array([sx * .105, 1.02, -.02]); kn = np.array([sx * .13, .66, .07]); hk = np.array([sx * .135, .34, -.055]); fet = np.array([sx * .135, .075, .07])
         tp = catmull([hip + [0, .04, 0], (hip + kn) / 2 + [sx * .01, 0, .03], kn], 8)
-        rt = np.interp(np.linspace(0, 1, len(tp)), [0, .4, 1], [.080, .068, .042])
+        rt = np.interp(np.linspace(0, 1, len(tp)), [0, .4, 1], [.108, .090, .054])
         thigh = tube(tp, rt, rt * 1.05, sides=12, mat='skin', cand=['hips', 'thigh' + s, 'shin' + s], sigma=.04)
-        paint(thigh, np.array([.36, .31, .26]) * (1 - .4 * fbm(thigh.v, 41, 14, 3))[:, None]); parts.append(thigh)
+        ct = np.array([.36, .31, .26]) * (1 - .4 * fbm(thigh.v, 41, 14, 3))[:, None]
+        wmask = np.exp(-(((thigh.v[:, 1] - .86) / .06) ** 2 + ((thigh.v[:, 0] - sx * .13) / .05) ** 2)) * (thigh.v[:, 2] > .0) * (sx < 0)
+        ct = ct * (1 - .9 * smooth(.3, .8, wmask)[:, None]) + .9 * smooth(.3, .8, wmask)[:, None] * np.array([.26, .03, .04])
+        dr = np.exp(-((thigh.v[:, 0] - sx * .13 + .01) / .008) ** 2) * (thigh.v[:, 1] < .86) * (thigh.v[:, 1] > .5) * (sx < 0)
+        ct = ct * (1 - .9 * dr[:, None]) + .9 * dr[:, None] * np.array([.30, .03, .04])
+        paint(thigh, ct); parts.append(thigh)
         sp_ = catmull([kn, (kn + hk) / 2 + [0, 0, .008], hk], 8)
-        rs = np.interp(np.linspace(0, 1, len(sp_)), [0, .5, 1], [.044, .032, .027])
+        rs = np.interp(np.linspace(0, 1, len(sp_)), [0, .5, 1], [.058, .042, .034])
         shin = tube(sp_, rs, rs * .95, sides=10, mat='skin', cand=['thigh' + s, 'shin' + s, 'foot' + s], sigma=.03)
         cs = np.array([.34, .30, .25]) * (1 - .45 * fbm(shin.v, 43, 16, 3))[:, None]
         bl = smooth(.6, .72, fbm(shin.v, 44, 9, 2))[:, None]; cs = cs * (1 - bl) + bl * np.array([.28, .04, .04]); paint(shin, cs); parts.append(shin)
         mp = catmull([hk, (hk + fet) / 2 + [0, 0, -.012], fet], 7)
-        rm = np.interp(np.linspace(0, 1, len(mp)), [0, 1], [.028, .018])
+        rm = np.interp(np.linspace(0, 1, len(mp)), [0, 1], [.036, .023])
         meta = tube(mp, rm, rm * .9, sides=8, mat='boneDk', cand=['shin' + s, 'foot' + s], sigma=.03)
         paint(meta, np.array([.58, .52, .40]) * (1 - .4 * fbm(meta.v, 45, 22, 2))[:, None]); parts.append(meta)
-        hock = sphere(hk + [0, .01, -.022], [.022, .045, .026], 10, 8, 'boneDk', cand=['shin' + s, 'foot' + s], sigma=.03)
+        hock = sphere(hk + [0, .01, -.026], [.028, .055, .032], 10, 8, 'boneDk', cand=['shin' + s, 'foot' + s], sigma=.03)
         paint(hock, np.array([.68, .62, .48]) * (1 - .3 * fbm(hock.v, 6, 20, 2))[:, None]); parts.append(hock)
         for hx in (-1, 1):
             base = fet + [hx * .011, 0, 0]
-            hoof = cone_tooth(base + [0, .006, 0], base + [hx * .006, -.07, .045], .0135, .015, 'claw', bone='foot' + s)
+            hoof = cone_tooth(base + [0, .006, 0], base + [hx * .006, -.07, .05], .0175, .019, 'claw', bone='foot' + s)
             paint(hoof, np.tile(np.array([.12, .10, .08]), (len(hoof.v), 1))); parts.append(hoof)
         # shaggy fur on the thigh and upper shin
-        for i in range(130):
+        for i in range(240):
             u = rng.random(); a = rng.random() * 2 * np.pi
             c0 = hip + (kn - hip) * u * .95 + np.array([math.cos(a) * rt[int(u * (len(rt) - 1))] * 1.02, 0, math.sin(a) * rt[int(u * (len(rt) - 1))] * 1.02])
             out = norm(np.array([math.cos(a), 0, math.sin(a)]))
-            L = rv(rng, 1, .10, .22)[0]
+            L = rv(rng, 1, .12, .28)[0]
             p0 = c0; p1 = c0 + out * .02 + [0, -L * .5, 0]; p2 = c0 + out * .035 + [0, -L, 0]
-            f = card_strip(catmull([p0, p1, p2], 3), .03 + .015 * rng.random(), .006, mat='hide', cand=['hips', 'thigh' + s, 'shin' + s], sigma=.04, face=out, ragged=.01, seed=i)
+            f = card_strip(catmull([p0, p1, p2], 3), .036 + .02 * rng.random(), .006, mat='hide', cand=['hips', 'thigh' + s, 'shin' + s], sigma=.04, face=out, ragged=.01, seed=i)
             paint(f, np.tile(np.array([.13, .10, .07]) * (.55 + .9 * rng.random()), (len(f.v), 1))); parts.append(f)
         for i in range(22):
             a = rng.random() * 2 * np.pi; c0 = kn + [math.cos(a) * .04, .02 * rng.random(), math.sin(a) * .04]
@@ -189,20 +227,27 @@ def build_body():
             paint(f, np.tile(np.array([.12, .09, .06]) * (.55 + .9 * rng.random()), (len(f.v), 1))); parts.append(f)
 
     # ------------------------------------------------------------ mane + rags + belt
-    for i in range(95):
+    for i in range(210):
         u = rng.random(); a = np.pi * (.5 + rng.random() * 1.0) + np.pi * 0.0       # back half of the neck / shoulders
-        yy = 1.43 + u * .25; r = .06 + .02 * (1 - u)
+        yy = 1.42 + u * .27; r = .085 + .03 * (1 - u)
         zc = 0.0 + .09 * u
         c0 = np.array([math.cos(a) * r * 1.0, yy, zc + math.sin(a) * r * .9 - .01])
-        out = norm(np.array([math.cos(a), .3, math.sin(a)])); L = rv(rng, 1, .10, .20)[0] * (1.0 - .35 * u)
+        out = norm(np.array([math.cos(a), .3, math.sin(a)])); L = rv(rng, 1, .13, .26)[0] * (1.0 - .3 * u)
         p1 = c0 + out * .03 + [0, -L * .5, -.01]; p2 = c0 + out * .05 + [0, -L, -.02]
         f = card_strip(catmull([c0, p1, p2], 3), .035, .006, mat='hide', cand=['chest', 'neck'], sigma=.05, face=out, ragged=.012, seed=300 + i)
         paint(f, np.tile(np.array([.15, .11, .07]) * (.55 + .9 * rng.random()), (len(f.v), 1))); parts.append(f)
-    for i in range(26):                                                                # chest tuft
-        a = rng.random() * 2 - 1; c0 = np.array([a * .11, 1.44 - rng.random() * .05, .09])
-        L = rv(rng, 1, .06, .13)[0]
+    for i in range(60):                                                                # chest tuft
+        a = rng.random() * 2 - 1; c0 = np.array([a * .15, 1.46 - rng.random() * .09, .105])
+        L = rv(rng, 1, .07, .16)[0]
         f = card_strip(catmull([c0, c0 + [a * .02, -L * .5, .03], c0 + [a * .035, -L, .035]], 3), .03, .005, mat='hide', cand=['chest', 'neck'], sigma=.05, face=[0, 0, 1], seed=500 + i)
         paint(f, np.tile(np.array([.14, .10, .07]) * (.6 + .8 * rng.random()), (len(f.v), 1))); parts.append(f)
+    for i in range(150):                                                               # shaggy fur down the back and shoulders
+        yy = rv(rng, 1, 1.02, 1.50)[0]; xx = rng.normal(0, .06) * (1 + (yy - 1.0))
+        zb = np.interp(yy, ys_c, z_c) - np.interp(yy, ys_c, d_c) * .96
+        c0 = np.array([xx, yy, zb]); out = norm(np.array([xx * 3, .25, -1.0])); L = rv(rng, 1, .12, .26)[0]
+        f = card_strip(catmull([c0, c0 + out * .025 + [0, -L * .5, -.01], c0 + out * .04 + [rng.normal(0, .01), -L, -.025]], 3), .036 + .02 * rng.random(), .006,
+                       mat='hide', cand=['spine', 'chest', 'hips'], sigma=.05, face=out, ragged=.012, seed=1300 + i)
+        paint(f, np.tile(np.array([.14, .10, .07]) * (.55 + .9 * rng.random()), (len(f.v), 1))); parts.append(f)
     def hipring(a, grow=.028, y=1.045):
         w = np.interp(y, ys_c, w_c) + grow; d = np.interp(y, ys_c, d_c) + grow
         return np.array([math.cos(a) * w, y, math.sin(a) * d])

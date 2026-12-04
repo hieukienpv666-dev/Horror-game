@@ -14,7 +14,7 @@ def paint(part, rgb):
     return part
 
 # --------------------------------------------------------------- head frame
-HSC = 1.12; HEAD_O = np.array([0, 1.79, .06]); PITCH = math.radians(34)
+HSC = 1.12; HEAD_O = np.array([0, 1.79, .06]); PITCH = math.radians(12)
 _c, _s = math.cos(PITCH), math.sin(PITCH)
 RX = np.array([[1, 0, 0], [0, _c, -_s], [0, _s, _c]])
 def L2W(p):
@@ -113,11 +113,11 @@ def build_head():
     parts.append(sphere(cV, .036, 12, 8, 'dark', bone='head'))
     # ---------------- ears --------------------------------------------
     for sx in (-1, 1):
-        pts = [[sx * .09, .045, -.045], [sx * .15, .054, -.066], [sx * .218, .041, -.079], [sx * .286, -.002, -.083], [sx * .341, -.049, -.075]]
+        pts = [[sx * .09, .045, -.045], [sx * .16, .055, -.07], [sx * .24, .04, -.085], [sx * .32, -.01, -.09], [sx * .385, -.065, -.08]]
         path = catmull(pts, 12)
         u = np.linspace(0, 1, len(path))
-        wid = .043 * np.sin(np.pi * (u * .9 + .1)) ** 1.15 + .0021
-        ear = tube(L2W(path), .0038, wid, sides=8, mat='skinHi', bone='head', cap0=True, cap1=True)
+        wid = .050 * np.sin(np.pi * (u * .9 + .1)) ** 1.15 + .0025
+        ear = tube(L2W(path), .0045, wid, sides=8, mat='skinHi', bone='head', cap0=True, cap1=True)
         T_, N_, B_, pth = ear.ring_axis
         ring = ear.v[:len(path) * 8].reshape(len(path), 8, 3) - pth[:, None, :]
         front = (ring * N_[:, None, :]).sum(-1)       # offset along thickness axis
@@ -137,34 +137,39 @@ def build_head():
         ear.c = np.clip(cc / BASE['skinHi'], 0, 1)
         parts.append(ear)
 
-    # ---------------- horns -------------------------------------------
+    # ---------------- horns: thick keratin goat horns, ringed, sweeping back in a scimitar arc ----------
     for sx in (-1, 1):
-        pts = [[sx * .072, .095, -.045], [sx * .12, .145, -.07], [sx * .20, .17, -.09], [sx * .285, .155, -.085],
-               [sx * .325, .115, -.05], [sx * .31, .075, -.005], [sx * .265, .065, .035], [sx * .225, .095, .055]]
+        pts = [[sx * .068, .090, -.035], [sx * .082, .155, -.065], [sx * .100, .230, -.115], [sx * .122, .292, -.190], [sx * .146, .330, -.285],
+               [sx * .168, .338, -.385], [sx * .192, .322, -.480], [sx * .214, .295, -.560]]
+        pts = [[q[0], .09 + (q[1] - .09) * .60, q[2] * 1.08] for q in pts]          # keep the horns low enough for the game's camera frame
         path = catmull(pts, 14)
         n = len(path); u = np.linspace(0, 1, n)
-        rad = .036 * (1 - u) ** .8 + .009 * (1 - u) ** .3
-        rad[-1] = .003
-        ridge = lambda i, t: 1 + .30 * np.sin(i * .62 + t * 1.0) + .05 * np.sin(i * 1.7)
-        horn = tube(L2W(path), rad, rad * 1.08, sides=16, mat='boneDk', bone='head', ridge=ridge)
+        rad = np.interp(u, [0, .10, .45, .8, 1], [.056, .054, .040, .020, .0035])
+        phase = lambda i: i * 1.05 + 1.5 * np.sin(i * .21)
+        ridge = lambda i, t: 1 + .13 * np.maximum(np.sin(phase(i)), -.35) + .035 * np.sin(phase(i) * 2.3) + 0 * t
+        horn = tube(L2W(path), rad, rad * 1.0, sides=16, mat='boneDk', bone='head', ridge=ridge)
         nr = n; sd = 16
         tt = np.linspace(0, 2 * np.pi, sd, endpoint=False)
         ii = np.arange(nr)[:, None]
-        ph = np.sin(ii * .62 + tt[None, :] * 1.0)
-        crest = (.5 + .5 * ph)
-        dk = np.array([.055, .035, .018]); lt = np.array([.33, .22, .11])
+        crest = np.clip(.5 + .5 * np.sin(phase(ii)) + 0 * tt[None, :], 0, 1)
+        crest = crest * (.75 + .25 * np.cos(tt[None, :] - .6))                  # front edge a little lighter
+        dk = np.array([.06, .042, .028]); lt = np.array([.34, .25, .15])
         cl = dk[None, None, :] * (1 - crest[..., None]) + lt[None, None, :] * crest[..., None]
-        ng = fbm(horn.v[:nr * sd], 31, 30, 2).reshape(nr, sd)
-        cl = cl * (.78 + .3 * ng[..., None])
+        ng = fbm(horn.v[:nr * sd], 31, 40, 3).reshape(nr, sd)
+        cl = cl * (.70 + .5 * ng[..., None])
         u2 = u[:, None, None]
-        # dark dried blood at base
-        cl = cl * (1 - .45 * (1 - smooth(0, .09, u2)) * np.array([0, .6, .6])) * (1 - .4 * (1 - smooth(0, .09, u2)))
-        cc = np.vstack([cl.reshape(-1, 3), np.tile(lt * .6, (len(horn.v) - nr * sd, 1))])
+        tipc = smooth(.62, .98, u2)
+        cl = cl * (1 - .75 * tipc) + .75 * tipc * np.array([.58, .52, .38]) * (.8 + .3 * ng[..., None])   # keratin pales to a bone-coloured point
+        # crusted dried blood at the base
+        bb = (1 - smooth(0, .14, u2)) * smooth(.15, .6, ng[..., None])
+        cl = cl * (1 - .8 * bb) + .8 * bb * np.array([.20, .02, .025])
+        cc = np.vstack([cl.reshape(-1, 3), np.tile(lt * .5, (len(horn.v) - nr * sd, 1))])
         horn.c = np.clip(cc / BASE['boneDk'], 0, 1)
         parts.append(horn)
-        # keratin collar where the horn leaves the skull
-        base_c = L2W(path[1]); col_s = sphere(base_c, .042, 12, 8, 'skin', bone='head', squash=(1, .8, 1))
-        paint(col_s, np.tile(np.array([.55, .45, .38]) * (.8 + .4 * fbm(col_s.v, 4, 25, 2))[:, None], (1, 1)))
+        # rough keratin burr where the horn leaves the skull
+        base_c = L2W(path[1]); col_s = sphere(base_c, .070, 14, 9, 'skin', bone='head', squash=(1, .75, 1))
+        nb = fbm(col_s.v, 4, 40, 3)
+        paint(col_s, np.tile(np.array([.34, .26, .2]) * (.6 + .6 * nb)[:, None], (1, 1)) * (1 - .5 * smooth(.55, .8, nb)[:, None] * np.array([0, .9, .9])))
         parts.append(col_s)
 
     # ---------------- lower jaw -----------------------------------------
